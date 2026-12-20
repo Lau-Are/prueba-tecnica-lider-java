@@ -1,0 +1,28 @@
+# Compilación
+target/
+build/
+*.class
+*.jar
+!**/.mvn/wrapper/maven-wrapper.jar
+
+# Variables de entorno reales
+.env
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Frontend (si se agrega)
+node_modules/
+dist/
+
+# Logs
+*.log
