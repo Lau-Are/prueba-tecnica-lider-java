@@ -1,0 +1,90 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: solicitudes-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/solicitudes_db}
+    username: ${DB_USER:solicitudes}
+    password: ${DB_PASSWORD:solicitudes}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    consumer:
+      group-id: solicitudes-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:   # solo para enviar mensajes fallidos a la DLT
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+
+app:
+  productos:
+    url: ${PRODUCTOS_URL:http://localhost:8081}
+    connect-timeout: 1s
+    read-timeout: 2s
+  kafka:
+    topico-producto-desactivado: ${TOPICO_PRODUCTO_DESACTIVADO:productos.producto-desactivado}
+
+resilience4j:
+  retry:
+    instances:
+      productos:
+        max-attempts: 3
+        wait-duration: 300ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException      # timeout / conexión rechazada
+          - org.springframework.web.client.HttpServerErrorException     # 5xx
+  circuitbreaker:
+    instances:
+      productos:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - org.springframework.web.client.HttpServerErrorException
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers,retries
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    circuitbreakers:
+      enabled: false   # que un circuito abierto no marque el servicio como caído
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"
