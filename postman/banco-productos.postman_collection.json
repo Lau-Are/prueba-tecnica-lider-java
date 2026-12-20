@@ -1,0 +1,77 @@
+{
+  "info": {
+    "name": "Banco - Productos y Solicitudes",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "productos", "value": "http://localhost:8081" },
+    { "key": "solicitudes", "value": "http://localhost:8082" },
+    { "key": "solicitudId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Productos",
+      "item": [
+        {
+          "name": "Crear producto",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{productos}}/api/v1/productos",
+            "body": { "mode": "raw", "raw": "{\n  \"codigo\": \"CDT-180\",\n  \"nombre\": \"CDT 180 días\",\n  \"tipo\": \"CDT\",\n  \"descripcion\": \"CDT a seis meses\",\n  \"tasaInteres\": 10.5,\n  \"montoMinimo\": 500000,\n  \"moneda\": \"COP\"\n}" }
+          }
+        },
+        {
+          "name": "Crear producto inválido (USD en tarjeta) -> 422",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{productos}}/api/v1/productos",
+            "body": { "mode": "raw", "raw": "{\n  \"codigo\": \"TC-USD\",\n  \"nombre\": \"Tarjeta en dólares\",\n  \"tipo\": \"TARJETA_CREDITO\",\n  \"tasaInteres\": 25,\n  \"montoMinimo\": 0,\n  \"moneda\": \"USD\"\n}" }
+          }
+        },
+        { "name": "Consultar por código", "request": { "method": "GET", "url": "{{productos}}/api/v1/productos/CDT-360" } },
+        { "name": "Listar con filtros", "request": { "method": "GET", "url": "{{productos}}/api/v1/productos?tipo=CDT&estado=ACTIVO&tasaMin=5&tasaMax=15&page=0&size=10" } },
+        { "name": "Catálogo para clientes (solo activos)", "request": { "method": "GET", "url": "{{productos}}/api/v1/catalogo" } },
+        {
+          "name": "Actualizar producto",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{productos}}/api/v1/productos/CDT-360",
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"CDT 360 días\",\n  \"tipo\": \"CDT\",\n  \"descripcion\": \"Tasa actualizada\",\n  \"tasaInteres\": 11.8,\n  \"montoMinimo\": 1000000,\n  \"moneda\": \"COP\"\n}" }
+          }
+        },
+        { "name": "Desactivar producto (publica evento)", "request": { "method": "PATCH", "url": "{{productos}}/api/v1/productos/CDT-360/desactivar" } },
+        { "name": "Reactivar producto", "request": { "method": "PATCH", "url": "{{productos}}/api/v1/productos/CDT-360/activar" } }
+      ]
+    },
+    {
+      "name": "Solicitudes",
+      "item": [
+        {
+          "name": "Crear solicitud (queda PENDIENTE)",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.collectionVariables.set('solicitudId', pm.response.json().id);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Correlation-Id", "value": "demo-{{$timestamp}}" }],
+            "url": "{{solicitudes}}/api/v1/solicitudes",
+            "body": { "mode": "raw", "raw": "{\n  \"documentoCliente\": \"1020304050\",\n  \"codigoProducto\": \"CDT-360\",\n  \"montoInicial\": 2000000,\n  \"moneda\": \"COP\"\n}" }
+          }
+        },
+        {
+          "name": "Crear solicitud (RECHAZADA por monto)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{solicitudes}}/api/v1/solicitudes",
+            "body": { "mode": "raw", "raw": "{\n  \"documentoCliente\": \"1020304050\",\n  \"codigoProducto\": \"CDT-360\",\n  \"montoInicial\": 1000,\n  \"moneda\": \"COP\"\n}" }
+          }
+        },
+        { "name": "Aprobar solicitud", "request": { "method": "PATCH", "url": "{{solicitudes}}/api/v1/solicitudes/{{solicitudId}}/aprobar" } },
+        { "name": "Consultar solicitud", "request": { "method": "GET", "url": "{{solicitudes}}/api/v1/solicitudes/{{solicitudId}}" } },
+        { "name": "Listar solicitudes del cliente", "request": { "method": "GET", "url": "{{solicitudes}}/api/v1/solicitudes?documentoCliente=1020304050" } }
+      ]
+    }
+  ]
+}
