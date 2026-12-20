@@ -1,0 +1,58 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: productos-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/productos_db}
+    username: ${DB_USER:productos}
+    password: ${DB_PASSWORD:productos}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # el esquema lo maneja Flyway, nunca Hibernate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+
+app:
+  kafka:
+    topico-producto-desactivado: ${TOPICO_PRODUCTO_DESACTIVADO:productos.producto-desactivado}
+  cache:
+    ttl-minutos: ${CACHE_TTL_MINUTOS:10}
+    max-entradas: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,caches
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"
