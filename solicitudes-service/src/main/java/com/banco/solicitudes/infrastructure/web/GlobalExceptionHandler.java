@@ -53,7 +53,6 @@ public class GlobalExceptionHandler {
                         + "Consúltala de nuevo");
     }
 
-    /** 503 + Retry-After: el cliente sabe que debe reintentar más tarde y que no se guardó nada. */
     @ExceptionHandler(ServicioProductosNoDisponibleException.class)
     ResponseEntity<ProblemDetail> productosNoDisponible(ServicioProductosNoDisponibleException e) {
         ProblemDetail pd = problema(HttpStatus.SERVICE_UNAVAILABLE, "Servicio temporalmente no disponible",

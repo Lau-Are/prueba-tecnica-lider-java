@@ -19,10 +19,6 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Set;
 
-/**
- * Agregado Producto. Las reglas de negocio viven aquí (modelo rico), no en el servicio,
- * para que no se puedan saltar desde ningún caso de uso.
- */
 @Entity
 @Table(name = "producto")
 public class Producto {
@@ -68,12 +64,11 @@ public class Producto {
     @Column(name = "fecha_actualizacion", nullable = false)
     private Instant fechaActualizacion;
 
-    /** Bloqueo optimista: evita que dos actualizaciones simultáneas se pisen. */
     @Version
     private Long version;
 
     protected Producto() {
-        // requerido por JPA
+        // JPA
     }
 
     public static Producto crear(String codigo, String nombre, TipoProducto tipo, String descripcion,
@@ -94,7 +89,6 @@ public class Producto {
         asignarDatos(nombre, tipo, descripcion, tasaInteres, montoMinimo, moneda);
     }
 
-    /** @return true si el estado cambió (permite no publicar eventos repetidos). */
     public boolean desactivar() {
         if (estado == EstadoProducto.INACTIVO) {
             return false;

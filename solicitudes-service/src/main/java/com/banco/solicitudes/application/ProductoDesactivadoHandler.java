@@ -13,11 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * Caso de uso disparado por el evento "producto desactivado".
- * Idempotente: registrar el eventId y rechazar las pendientes ocurre en la MISMA transacción,
- * así que o se hacen las dos cosas o ninguna. Si el evento llega dos veces, la segunda se ignora.
- */
 @Service
 public class ProductoDesactivadoHandler {
 
@@ -32,9 +27,9 @@ public class ProductoDesactivadoHandler {
         this.eventosProcesados = eventosProcesados;
     }
 
-    /** @return cuántas solicitudes se rechazaron (0 si el evento ya se había procesado). */
     @Transactional
     public int procesar(UUID eventId, String codigoProducto) {
+        // Kafka es at-least-once, el mismo evento puede llegar dos veces
         if (eventosProcesados.existsById(eventId)) {
             log.info("Evento {} ya procesado; se ignora (entrega duplicada)", eventId);
             return 0;

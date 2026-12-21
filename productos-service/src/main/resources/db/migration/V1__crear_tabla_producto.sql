@@ -18,10 +18,9 @@ CREATE TABLE producto (
     CONSTRAINT ck_producto_estado CHECK (estado IN ('ACTIVO', 'INACTIVO')),
     CONSTRAINT ck_producto_tasa CHECK (tasa_interes >= 0 AND tasa_interes <= 100),
     CONSTRAINT ck_producto_monto CHECK (monto_minimo >= 0),
-    -- Defensa en profundidad: la regla de USD también la garantiza la base de datos
+    -- USD solo para ahorros y CDT
     CONSTRAINT ck_producto_usd CHECK (moneda = 'COP' OR tipo IN ('CUENTA_AHORROS', 'CDT'))
 );
 
--- Índices para los filtros del listado
 CREATE INDEX idx_producto_tipo_estado ON producto (tipo, estado);
 CREATE INDEX idx_producto_tasa ON producto (tasa_interes);

@@ -13,10 +13,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.UUID;
 
-/**
- * Toma el X-Correlation-Id de la petición (o genera uno), lo pone en el MDC para que salga
- * en cada línea de log y lo devuelve en la respuesta.
- */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class CorrelationIdFilter extends OncePerRequestFilter {

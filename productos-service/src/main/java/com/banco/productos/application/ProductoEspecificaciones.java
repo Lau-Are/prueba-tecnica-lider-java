@@ -9,7 +9,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Construye la consulta dinámica según los filtros que lleguen (patrón Specification). */
 final class ProductoEspecificaciones {
 
     private ProductoEspecificaciones() {

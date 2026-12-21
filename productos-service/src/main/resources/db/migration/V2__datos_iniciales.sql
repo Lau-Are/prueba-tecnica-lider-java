@@ -1,4 +1,4 @@
--- Productos de ejemplo para probar la solución apenas se levanta
+-- datos de prueba
 INSERT INTO producto (codigo, nombre, tipo, descripcion, tasa_interes, monto_minimo, moneda, estado,
                       fecha_creacion, fecha_actualizacion)
 VALUES ('AHO-001', 'Cuenta de ahorros clásica', 'CUENTA_AHORROS', 'Cuenta de ahorros sin cuota de manejo',

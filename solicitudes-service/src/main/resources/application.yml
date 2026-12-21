@@ -27,7 +27,7 @@ spring:
       enable-auto-commit: false
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-    producer:   # solo para enviar mensajes fallidos a la DLT
+    producer:   # para la DLT
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
   data:
@@ -79,7 +79,7 @@ management:
         enabled: true
   health:
     circuitbreakers:
-      enabled: false   # que un circuito abierto no marque el servicio como caído
+      enabled: false
 
 springdoc:
   swagger-ui:

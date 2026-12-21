@@ -21,7 +21,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Contexto mínimo de Spring (sin BD ni Kafka) para comprobar que la caché funciona y se actualiza. */
 @SpringJUnitConfig(classes = {CacheConfig.class, ProductoService.class})
 class ProductoCacheTest {
 
@@ -47,7 +46,6 @@ class ProductoCacheTest {
                 new BigDecimal("12.00"), BigDecimal.TEN, Moneda.COP));
 
         assertThat(servicio.obtenerPorCodigo("CDT-1").tasaInteres()).isEqualByComparingTo("12.00");
-        // findByCodigo: 1 de la primera consulta + 1 de actualizar; la última consulta salió de caché
         verify(repositorio, times(2)).findByCodigo("CDT-1");
     }
 }

@@ -13,11 +13,6 @@ import java.time.Duration;
 @Configuration
 public class RestClientConfig {
 
-    /**
-     * Cliente HTTP hacia productos con tiempos máximos de espera explícitos: sin timeout,
-     * un servicio lento dejaría hilos colgados indefinidamente.
-     * El interceptor propaga el X-Correlation-Id para seguir la petición entre servicios.
-     */
     @Bean
     RestClient productosRestClient(RestClient.Builder builder,
                                    @Value("${app.productos.url}") String urlBase,

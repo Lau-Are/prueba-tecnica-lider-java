@@ -11,7 +11,7 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: validate          # el esquema lo maneja Flyway, nunca Hibernate
+      ddl-auto: validate
     properties:
       hibernate:
         jdbc:

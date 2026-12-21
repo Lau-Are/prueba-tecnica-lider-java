@@ -22,12 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Casos de uso de solicitudes.
- * crear() y aprobar() NO son @Transactional a nivel de método a propósito: la llamada HTTP
- * a productos ocurre fuera de la transacción para no tener una conexión de BD bloqueada
- * mientras esperamos la red. La escritura final (saveAndFlush) sí es transaccional.
- */
 @Service
 public class SolicitudService {
 
@@ -47,7 +41,7 @@ public class SolicitudService {
             throw new SolicitudDuplicadaException(req.documentoCliente(), req.codigoProducto());
         }
 
-        // Si productos no responde, esto lanza ServicioProductosNoDisponibleException (503) y no se guarda nada.
+        // sin @Transactional a proposito: no quiero tener la conexion a BD abierta mientras llamo a productos
         Optional<ProductoInfo> producto = productoClient.consultar(req.codigoProducto());
 
         Solicitud solicitud = Solicitud.nueva(req.documentoCliente(), req.codigoProducto(),
@@ -58,7 +52,7 @@ public class SolicitudService {
         try {
             solicitud = repositorio.saveAndFlush(solicitud);
         } catch (DataIntegrityViolationException e) {
-            // Carrera: dos peticiones iguales al mismo tiempo. El índice único parcial de la BD decide.
+            // dos requests iguales al mismo tiempo: las frena el indice unico parcial
             throw new SolicitudDuplicadaException(req.documentoCliente(), req.codigoProducto());
         }
         log.info("Solicitud creada id={} producto={} estado={}",
@@ -66,10 +60,6 @@ public class SolicitudService {
         return SolicitudResponse.de(solicitud);
     }
 
-    /**
-     * Acción del asesor. Se revalida que el producto siga activo: si productos no responde,
-     * se devuelve 503 y la solicitud sigue pendiente (nunca se aprueba "a ciegas").
-     */
     public SolicitudResponse aprobar(UUID id) {
         Solicitud solicitud = buscar(id);
         if (!solicitud.estaPendiente()) {
@@ -86,7 +76,7 @@ public class SolicitudService {
             solicitud.aprobar();
         }
 
-        // Bloqueo optimista: si el evento de desactivación la rechazó en paralelo, esto falla con 409.
+        // si el evento de desactivacion la rechazo en paralelo, @Version hace fallar esto (409)
         solicitud = repositorio.saveAndFlush(solicitud);
         log.info("Solicitud {} resultado={}", id, solicitud.getEstado());
         return SolicitudResponse.de(solicitud);

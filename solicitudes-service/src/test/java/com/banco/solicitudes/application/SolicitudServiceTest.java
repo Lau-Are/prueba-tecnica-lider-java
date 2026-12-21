@@ -31,7 +31,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Aquí el mock de ProductoClient simula las respuestas del microservicio de productos. */
 @ExtendWith(MockitoExtension.class)
 class SolicitudServiceTest {
 

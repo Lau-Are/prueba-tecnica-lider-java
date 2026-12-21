@@ -13,7 +13,6 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
-/** Adaptador de entrada desde Kafka: traduce el mensaje y delega en el caso de uso. */
 @Component
 public class ProductoDesactivadoListener {
 

@@ -20,7 +20,6 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-/** Simula las respuestas HTTP reales del microservicio de productos (JSON, 404, 500). */
 class ProductoRestClientAdapterTest {
 
     private MockRestServiceServer servidorProductos;

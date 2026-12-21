@@ -21,7 +21,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Casos de uso del catálogo. Orquesta; las reglas están en el agregado Producto. */
 @Service
 public class ProductoService {
 
@@ -47,14 +46,12 @@ public class ProductoService {
         try {
             producto = repositorio.saveAndFlush(producto);
         } catch (DataIntegrityViolationException e) {
-            // Dos peticiones simultáneas con el mismo código: la restricción UNIQUE de la BD es la última defensa.
             throw new ProductoDuplicadoException(req.codigo());
         }
         log.info("Producto creado codigo={}", producto.getCodigo());
         return ProductoResponse.de(producto);
     }
 
-    /** Consulta muy frecuente: se sirve desde caché Caffeine. */
     @Transactional(readOnly = true)
     @Cacheable(cacheNames = CACHE_PRODUCTOS, key = "#codigo")
     public ProductoResponse obtenerPorCodigo(String codigo) {
@@ -87,7 +84,7 @@ public class ProductoService {
         boolean cambio = producto.desactivar();
         producto = repositorio.saveAndFlush(producto);
         if (cambio) {
-            // El adaptador publica después del commit: nunca se avisa de algo que no quedó guardado.
+            // el adaptador lo manda a Kafka despues del commit
             publicadorEventos.publicar(ProductoDesactivadoEvent.de(codigo));
             log.info("Producto desactivado codigo={}", codigo);
         }

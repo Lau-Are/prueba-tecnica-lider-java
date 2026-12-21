@@ -11,7 +11,6 @@ import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 
-/** No incluye el código: es la identidad del producto y no se puede modificar. */
 public record ActualizarProductoRequest(
         @NotBlank @Size(max = 120) String nombre,
         @NotNull TipoProducto tipo,

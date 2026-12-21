@@ -19,7 +19,6 @@ import java.util.UUID;
 @Table(name = "solicitud")
 public class Solicitud {
 
-    /** UUID y no un número consecutivo: no se puede adivinar el id de la solicitud de otro cliente. */
     @Id
     private UUID id;
 

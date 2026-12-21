@@ -21,7 +21,6 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Traduce excepciones a respuestas RFC 7807 (application/problem+json) con el código HTTP correcto. */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -73,7 +72,6 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     ProblemDetail inesperado(Exception e) {
         if (e instanceof ErrorResponse errorSpring) {
-            // 404 de ruta inexistente, 405 método no permitido, 415, etc.: se respetan sus códigos.
             ProblemDetail pd = errorSpring.getBody();
             pd.setProperty("correlationId", MDC.get(CorrelationIdFilter.MDC_KEY));
             return pd;

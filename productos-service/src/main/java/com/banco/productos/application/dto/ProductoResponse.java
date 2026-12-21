@@ -8,7 +8,6 @@ import com.banco.productos.domain.model.TipoProducto;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/** DTO inmutable: es lo que se guarda en caché, nunca la entidad JPA. */
 public record ProductoResponse(
         String codigo,
         String nombre,

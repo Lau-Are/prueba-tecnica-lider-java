@@ -13,12 +13,6 @@ import org.springframework.web.client.RestClient;
 
 import java.util.Optional;
 
-/**
- * Adaptador REST hacia productos con Resilience4j:
- *  - Retry (externo): reintenta timeouts y 5xx con espera exponencial.
- *  - CircuitBreaker (interno): si productos falla mucho, deja de llamarlo un tiempo y responde de inmediato.
- * Un 404 NO es una falla técnica: significa "el producto no existe" y no se reintenta.
- */
 @Component
 public class ProductoRestClientAdapter implements ProductoClient {
 
@@ -46,10 +40,9 @@ public class ProductoRestClientAdapter implements ProductoClient {
         }
     }
 
-    /** Se ejecuta cuando se agotan los reintentos o el circuito está abierto. */
     public Optional<ProductoInfo> productosNoDisponible(String codigoProducto, Throwable causa) {
+        // un 4xx distinto de 404 seria un bug nuestro, no lo disfrazo de 503
         if (causa instanceof HttpClientErrorException errorCliente) {
-            // Un 4xx distinto de 404 es un error de programación nuestro, no una caída: no se disfraza de 503.
             throw errorCliente;
         }
         log.warn("Productos no disponible al consultar {}: {}", codigoProducto, causa.toString());

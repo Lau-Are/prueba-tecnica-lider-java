@@ -10,10 +10,6 @@ import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * Registro de eventos ya procesados: hace idempotente al consumidor.
- * Implementa Persistable para que save() haga INSERT directo (y falle por PK si se duplica).
- */
 @Entity
 @Table(name = "evento_procesado")
 public class EventoProcesado implements Persistable<UUID> {

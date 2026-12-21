@@ -16,11 +16,6 @@ import java.time.Duration;
 @EnableCaching
 public class CacheConfig {
 
-    /**
-     * Caffeine en memoria. Se envuelve en TransactionAwareCacheManagerProxy para que la caché
-     * solo se actualice si la transacción hace commit (si hay rollback, la caché no queda sucia).
-     * El TTL es una red de seguridad; la actualización principal la hacen los @CachePut.
-     */
     @Bean
     CacheManager cacheManager(@Value("${app.cache.ttl-minutos:10}") long ttlMinutos,
                               @Value("${app.cache.max-entradas:1000}") long maxEntradas) {
@@ -30,6 +25,7 @@ public class CacheConfig {
                 .expireAfterWrite(Duration.ofMinutes(ttlMinutos))
                 .recordStats());
         manager.setAllowNullValues(false);
+        // solo toca la cache si la transaccion hizo commit
         return new TransactionAwareCacheManagerProxy(manager);
     }
 }

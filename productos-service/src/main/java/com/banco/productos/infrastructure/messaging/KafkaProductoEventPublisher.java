@@ -17,10 +17,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.nio.charset.StandardCharsets;
 
-/**
- * Adaptador de salida hacia Kafka. Envía el evento solo cuando la transacción de BD hizo commit.
- * Clave del mensaje = código del producto, para conservar el orden por producto.
- */
 @Component
 public class KafkaProductoEventPublisher implements ProductoEventPublisher {
 

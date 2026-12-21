@@ -19,10 +19,6 @@ public interface SolicitudRepository extends JpaRepository<Solicitud, UUID> {
 
     Page<Solicitud> findByDocumentoCliente(String documentoCliente, Pageable pageable);
 
-    /**
-     * Rechaza en una sola sentencia todas las pendientes de un producto.
-     * Sube la versión para que una aprobación concurrente falle por bloqueo optimista.
-     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             update Solicitud s
