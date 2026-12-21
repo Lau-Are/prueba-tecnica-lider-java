@@ -1,248 +1,215 @@
-# Catálogo de productos financieros y solicitudes de apertura
+# Prueba técnica – Líder Técnico Java
 
-Dos microservicios en **Java 21 + Spring Boot 3.4** que digitalizan el catálogo de productos del banco (cuentas de ahorros, corrientes, CDT, tarjetas de crédito y créditos de consumo) y las solicitudes de apertura de los clientes.
+Solución a la prueba técnica de catálogo de productos financieros y solicitudes de apertura.
 
-| Microservicio | Responsabilidad | Base de datos |
-|---|---|---|
-| `productos-service` | Dueño del catálogo: registrar, consultar, listar, actualizar, desactivar y reactivar productos | PostgreSQL `productos_db` |
-| `solicitudes-service` | Crear solicitudes de apertura, aprobarlas (asesor) y consultarlas | PostgreSQL `solicitudes_db` |
+Son dos microservicios en Java 21 con Spring Boot 3.4, cada uno con su propia base de datos PostgreSQL:
 
-Se comunican de dos formas:
+- **productos-service** (puerto 8081): es el dueño del catálogo. Permite registrar, consultar, listar con filtros, actualizar, desactivar y reactivar productos.
+- **solicitudes-service** (puerto 8082): recibe las solicitudes de apertura de los clientes y permite que el asesor las apruebe.
 
-- **REST (síncrona):** al crear o aprobar una solicitud, `solicitudes` consulta a `productos` para validar.
-- **Kafka (asíncrona):** al desactivar un producto, `productos` publica un evento; `solicitudes` lo consume y rechaza las solicitudes pendientes de ese producto con el motivo `producto desactivado`.
+Entre ellos hay dos tipos de comunicación:
 
----
+- **REST:** al crear o aprobar una solicitud, solicitudes le pregunta a productos si el producto existe, si está activo, si la moneda coincide y si el monto cubre el mínimo.
+- **Kafka:** cuando se desactiva un producto, productos publica un evento y solicitudes rechaza las pendientes de ese producto con el motivo "producto desactivado".
 
-## 1. Descripción y decisiones técnicas
+## 1. Solución y decisiones técnicas
 
-### Arquitectura de cada microservicio (hexagonal pragmática)
+### Cómo está organizado el código
 
-```
-domain/          → modelo y reglas de negocio (Producto, Solicitud, ReglasApertura), excepciones
-application/     → casos de uso (servicios) y puertos (interfaces hacia afuera)
-infrastructure/  → adaptadores: web (controladores), cliente REST, Kafka, configuración
-```
+Cada servicio sigue una arquitectura hexagonal, aunque sin llevarla al extremo:
 
-- **Las reglas de negocio viven en el dominio**, no en los controladores ni en los servicios. Por ejemplo, `Producto.actualizar()` lanza error si el producto está inactivo, y `ReglasApertura.motivoRechazo()` es una función pura que decide si una solicitud queda pendiente o rechazada. Así no se pueden saltar las reglas desde ningún caso de uso y se prueban sin Spring.
-- **Puertos y adaptadores donde aportan valor:** `ProductoClient` (solicitudes → productos) y `ProductoEventPublisher` (productos → broker) son interfaces. El caso de uso no sabe si detrás hay REST, Kafka o un mock; por eso se prueba fácil y se podría cambiar Kafka por RabbitMQ tocando solo el adaptador.
-- **Decisión consciente:** las entidades JPA están en el dominio (con anotaciones). Separar entidad de persistencia y modelo de dominio duplicaría clases y mapeos sin beneficio real en un servicio de este tamaño. Si el dominio creciera, ese sería el siguiente paso.
+- `domain`: entidades, reglas de negocio y excepciones.
+- `application`: casos de uso y puertos (interfaces).
+- `infrastructure`: controladores, cliente REST, Kafka y configuración.
 
-### ¿Por qué Kafka y no RabbitMQ?
+Las reglas de negocio las puse en el dominio y no en los servicios. Por ejemplo, `Producto.actualizar()` no deja modificar un producto inactivo y `ReglasApertura` decide si una solicitud queda pendiente o rechazada. Así se prueban sin levantar Spring.
 
-- **El evento es un hecho de negocio** ("el producto X se desactivó") que en un banco probablemente le interese a más consumidores en el futuro (notificaciones, analítica, auditoría). Kafka guarda el log de eventos y cada consumidor lee a su ritmo con su propio *consumer group*, sin que productos tenga que saber quién escucha.
-- **Orden por producto:** la clave del mensaje es el código del producto, así todos sus eventos caen en la misma partición y se procesan en orden.
-- **Reprocesamiento:** si `solicitudes` está caído, los mensajes esperan en el tópico; al volver, continúa desde su último offset.
-- RabbitMQ también habría funcionado (es excelente para colas de trabajo y enrutamiento), pero para eventos de dominio publicados a múltiples interesados Kafka encaja mejor y es el estándar más común en banca.
+Usé interfaces solo donde hay integración con otro sistema: `ProductoClient` para llamar a productos y `ProductoEventPublisher` para publicar en Kafka.
 
-### Garantías de la comunicación
+Dejé las entidades JPA dentro del dominio en lugar de tener un modelo de persistencia aparte. Para este tamaño, separar duplica clases y mapeos sin ganar mucho.
 
-| Riesgo | Cómo se maneja |
-|---|---|
-| Productos no responde al crear una solicitud | Timeout (1 s conexión / 2 s lectura) + 3 reintentos con espera exponencial + circuit breaker (Resilience4j). Si falla, responde **503 con `Retry-After: 30`** y **no guarda nada**: la solicitud no se pierde en silencio ni queda en un estado inconsistente; el cliente sabe que debe reintentar. |
-| Productos no responde al aprobar | Mismo manejo: 503 y la solicitud **sigue PENDIENTE**. Nunca se aprueba sin confirmar que el producto sigue activo. |
-| Evento publicado pero la transacción hizo rollback | El evento se publica **después del commit** (`TransactionSynchronization.afterCommit`). |
-| Evento entregado dos veces (Kafka garantiza *at-least-once*) | Consumidor **idempotente**: tabla `evento_procesado` con el `eventId`. Registrar el evento y rechazar las solicitudes ocurre en la **misma transacción**. |
-| Evento que no se puede procesar | Reintentos con espera exponencial; si sigue fallando va a la *Dead Letter Topic* `<tópico>-dlt`. Un JSON inválido va directo a la DLT (no tiene sentido reintentarlo). |
-| Aprobación y evento de desactivación al mismo tiempo | **Bloqueo optimista** (`@Version`): el `UPDATE` masivo del evento sube la versión, así la aprobación concurrente falla con 409 en lugar de aprobar una solicitud de un producto desactivado. |
-| Dos solicitudes iguales al mismo tiempo | Validación en el servicio **y** índice único parcial en PostgreSQL (`WHERE estado = 'PENDIENTE'`) como última defensa. |
+### Kafka en vez de RabbitMQ
+
+"Producto desactivado" es un evento de negocio que más adelante le puede interesar a otros (notificaciones, auditoría, analítica). Con Kafka cada consumidor lee con su propio consumer group sin que productos tenga que enterarse.
+
+Uso el código del producto como clave del mensaje, para que los eventos de un mismo producto se procesen en orden. Además, si solicitudes está abajo, los mensajes quedan en el tópico y los procesa cuando vuelve.
+
+RabbitMQ también servía, pero lo veo más para colas de trabajo que para eventos de dominio.
+
+### Qué pasa cuando algo falla
+
+- **Productos no responde al crear una solicitud.** La llamada tiene timeout de 1 s para conectar y 2 s para leer, 3 reintentos con backoff y un circuit breaker de Resilience4j. Si aun así falla, la API responde 503 con `Retry-After` y no guarda nada. Así el cliente sabe que debe intentar más tarde y no queda nada a medias.
+- **Productos no responde al aprobar.** Mismo manejo: 503, y la solicitud sigue pendiente. Nunca se aprueba sin confirmar que el producto sigue activo.
+- **Un rollback después de publicar el evento.** No puede pasar: el evento se publica después del commit.
+- **El mismo evento llega dos veces.** Kafka es at-least-once, así que guardo el `eventId` en la tabla `evento_procesado`. Registrar el evento y rechazar las solicitudes ocurre en la misma transacción.
+- **Un evento que no se puede procesar.** Se reintenta y, si sigue fallando, va a la DLT (`<tópico>-dlt`). Un JSON inválido va directo a la DLT.
+- **El asesor aprueba justo cuando llega el evento.** Las tablas tienen `@Version` (bloqueo optimista), así que la aprobación falla con 409.
+- **Dos solicitudes iguales al mismo tiempo.** Además de validarlo en el servicio, hay un índice único parcial en PostgreSQL (`WHERE estado = 'PENDIENTE'`).
 
 ### Otras decisiones
 
-- **Caché Caffeine** en la consulta por código (la más usada). Se actualiza con `@CachePut` en cada cambio (actualizar, desactivar, activar) y está envuelta en `TransactionAwareCacheManagerProxy`, así que solo se escribe si la transacción hace commit. Caffeine (en memoria) basta para una instancia; con varias réplicas usaría Redis.
-- **Llamada HTTP fuera de la transacción de BD:** `crear()` y `aprobar()` no abren transacción mientras esperan la red, para no retener conexiones del pool.
-- **Errores en formato RFC 7807** (`application/problem+json`) con `correlationId` en cada respuesta: 400 validación, 404 no existe, 409 conflicto de estado o duplicado, 422 regla de negocio, 503 dependencia caída.
-- **Identificadores:** la solicitud usa UUID (no se puede adivinar el id de la solicitud de otro cliente).
-- **Defensa en profundidad:** las reglas críticas (tasa 0–100, monto ≥ 0, USD solo en ahorros/CDT, estados válidos) también están como `CHECK` en la base de datos.
-- **Flyway** versiona el esquema; Hibernate solo lo valida (`ddl-auto: validate`).
-
----
+- **Caché Caffeine en la consulta por código**, que es la más usada. Se actualiza con `@CachePut` cuando el producto cambia, y solo si la transacción hace commit. Con varias réplicas la cambiaría por Redis.
+- **La llamada HTTP a productos queda fuera de la transacción**, para no tener una conexión de base de datos ocupada mientras se espera la red.
+- **Errores en formato `application/problem+json`**, con el `correlationId` en cada respuesta: 400 si los datos son inválidos, 404 si no existe, 409 por conflicto de estado o duplicado, 422 si se viola una regla de negocio y 503 si productos no está disponible.
+- **El id de la solicitud es un UUID**, para que no se pueda adivinar el de otro cliente.
+- **Las reglas críticas también están como `CHECK` en la base de datos.**
+- **El esquema lo maneja Flyway**; Hibernate solo valida (`ddl-auto: validate`).
 
 ## 2. Requisitos previos
 
-| Herramienta | Versión | Para qué |
-|---|---|---|
-| Git | 2.x | Clonar el repositorio |
-| Docker | 24 o superior, con **Docker Compose v2** (`docker compose`) | Levantar todo |
+- Git
+- Docker con Docker Compose v2 (el comando `docker compose`)
 
-No hace falta instalar Java ni Maven: las imágenes se compilan dentro de Docker (build multi-etapa). Solo para correr las pruebas fuera de Docker se necesita **Java 21** y **Maven 3.9** (ver sección 5).
+No hace falta tener Java ni Maven instalados: las imágenes se compilan dentro de Docker. Java 21 y Maven 3.9 solo se necesitan para correr las pruebas por fuera de Docker.
 
-Puertos que deben estar libres: `8081`, `8082`, `5432`, `5433`, `29092`, `8090`.
+Los puertos `8081`, `8082`, `5432`, `5433`, `29092` y `8090` deben estar libres.
 
----
-
-## 3. Instalación paso a paso
+## 3. Instalación
 
 ```bash
-# 1. Clonar
 git clone https://github.com/Lau-Are/prueba-tecnica-lider-java.git
 cd prueba-tecnica-lider-java
 
-# 2. Configurar variables de entorno (credenciales solo para el entorno local)
-cp .env.example .env
-#    En Windows (PowerShell): Copy-Item .env.example .env
+cp .env.example .env          # en Windows: copy .env.example .env
 
-# 3. Levantar todo (la primera vez tarda unos minutos mientras descarga dependencias y compila)
 docker compose up --build -d
-
-# 4. Verificar que todo esté arriba (los servicios deben quedar "healthy")
-docker compose ps
+docker compose ps             # esperar a que los servicios queden "healthy"
 ```
 
-Para ver los logs: `docker compose logs -f productos-service solicitudes-service`
-Para apagar: `docker compose down` (agrega `-v` para borrar también los datos).
+La primera vez tarda unos minutos mientras descarga dependencias. Flyway crea las tablas y carga cinco productos de prueba: `AHO-001`, `AHO-USD-01`, `CDT-360`, `TC-ORO` y `CC-PYME` (este último inactivo).
 
-Al arrancar, Flyway crea las tablas y carga **5 productos de ejemplo** (`AHO-001`, `AHO-USD-01`, `CDT-360`, `TC-ORO` y `CC-PYME` inactivo) para probar de inmediato.
+- Logs: `docker compose logs -f productos-service solicitudes-service`
+- Apagar: `docker compose down` (con `-v` también borra los datos).
 
----
+## 4. Direcciones
 
-## 4. Direcciones y puertos
-
-| Componente | URL |
+| | URL |
 |---|---|
-| Productos API | http://localhost:8081/api/v1/productos |
-| Productos Swagger | http://localhost:8081/swagger-ui.html |
-| Solicitudes API | http://localhost:8082/api/v1/solicitudes |
-| Solicitudes Swagger | http://localhost:8082/swagger-ui.html |
-| Health checks | http://localhost:8081/actuator/health · http://localhost:8082/actuator/health |
-| Estado del circuit breaker | http://localhost:8082/actuator/circuitbreakers |
-| Kafka UI (ver tópicos y mensajes) | http://localhost:8090 |
-| PostgreSQL productos / solicitudes | `localhost:5432` / `localhost:5433` |
-| Kafka (desde el equipo anfitrión) | `localhost:29092` |
+| Productos | http://localhost:8081/api/v1/productos |
+| Swagger productos | http://localhost:8081/swagger-ui.html |
+| Solicitudes | http://localhost:8082/api/v1/solicitudes |
+| Swagger solicitudes | http://localhost:8082/swagger-ui.html |
+| Health | http://localhost:8081/actuator/health · http://localhost:8082/actuator/health |
+| Circuit breaker | http://localhost:8082/actuator/circuitbreakers |
+| Kafka UI | http://localhost:8090 |
+| PostgreSQL | productos `localhost:5432`, solicitudes `localhost:5433` |
+| Kafka desde el host | `localhost:29092` |
 
-No se implementó seguridad, así que no hay usuarios de prueba.
+No implementé seguridad, así que no hay usuarios de prueba.
 
----
+## 5. Pruebas
 
-## 5. Cómo correr las pruebas
-
-Con Java 21 y Maven instalados:
+Con Java 21 y Maven:
 
 ```bash
-cd productos-service && mvn verify && cd ..
-cd solicitudes-service && mvn verify && cd ..
+cd productos-service && mvn verify
+cd ../solicitudes-service && mvn verify
 ```
 
-Sin Java instalado, usando solo Docker:
+O solo con Docker:
 
 ```bash
 docker run --rm -v "$PWD/productos-service":/app -w /app maven:3.9-eclipse-temurin-21 mvn -B verify
 docker run --rm -v "$PWD/solicitudes-service":/app -w /app maven:3.9-eclipse-temurin-21 mvn -B verify
 ```
 
-El reporte de cobertura queda en `target/site/jacoco/index.html` de cada servicio.
+El reporte de cobertura queda en `target/site/jacoco/index.html`. GitHub Actions corre las pruebas y construye las imágenes en cada push.
 
-**Qué se prueba (JUnit 5 + Mockito + AssertJ):**
+Qué se prueba (JUnit 5, Mockito y AssertJ):
 
-- *Dominio:* todas las reglas de negocio (tasa, monto, USD, producto inactivo, idempotencia de desactivar, reglas de apertura).
-- *Casos de uso:* crear/aprobar solicitudes **simulando las respuestas del microservicio de productos** con un mock de `ProductoClient` (activo, inactivo, inexistente, caído).
-- *Cliente REST:* `MockRestServiceServer` simula las respuestas HTTP reales de productos (JSON, 404, 500).
-- *Kafka:* el consumidor delega mensajes válidos, manda a DLT los inválidos e ignora eventos duplicados.
-- *Caché:* un contexto mínimo de Spring verifica que la segunda consulta no va a la BD y que la caché se refresca al actualizar.
-- *Controladores:* `@WebMvcTest` verifica códigos HTTP (201, 400, 404, 409, 503 + `Retry-After`).
-
----
+- **Reglas de negocio de los dos dominios:** tasa, monto, USD, producto inactivo y reglas de apertura.
+- **`SolicitudService`** con un mock de `ProductoClient` que simula al otro microservicio: producto activo, inactivo, inexistente y caído.
+- **El cliente REST con `MockRestServiceServer`**, simulando respuestas HTTP reales de productos (200, 404 y 500).
+- **El consumidor de Kafka:** mensaje válido, JSON inválido y evento duplicado.
+- **La caché:** que la segunda consulta no vaya a la base de datos y que se refresque al actualizar.
+- **Los controladores con `@WebMvcTest`**: códigos 201, 400, 404, 409 y 503 con `Retry-After`.
 
 ## 6. Ejemplos de uso
 
-Hay una colección de Postman en [`postman/banco-productos.postman_collection.json`](postman/banco-productos.postman_collection.json). Los mismos flujos con `curl`:
-
-**Productos**
+Hay una colección de Postman en `postman/banco-productos.postman_collection.json`. Con curl:
 
 ```bash
-# Registrar
+# crear producto
 curl -i -X POST http://localhost:8081/api/v1/productos -H "Content-Type: application/json" -d '{
   "codigo":"CDT-180","nombre":"CDT 180 días","tipo":"CDT","descripcion":"CDT a seis meses",
   "tasaInteres":10.5,"montoMinimo":500000,"moneda":"COP"}'
 
-# Regla de negocio: USD solo en ahorros o CDT  -> 422
+# USD en una tarjeta -> 422
 curl -i -X POST http://localhost:8081/api/v1/productos -H "Content-Type: application/json" -d '{
   "codigo":"TC-USD","nombre":"Tarjeta USD","tipo":"TARJETA_CREDITO","tasaInteres":25,"montoMinimo":0,"moneda":"USD"}'
 
-# Consultar por código (sale de caché desde la segunda vez)
+# consultar, listar con filtros y catálogo (solo activos)
 curl http://localhost:8081/api/v1/productos/CDT-360
-
-# Listar con filtros y paginación
 curl "http://localhost:8081/api/v1/productos?tipo=CDT&estado=ACTIVO&tasaMin=5&tasaMax=15&page=0&size=10"
-
-# Catálogo para la app de clientes (solo activos)
 curl http://localhost:8081/api/v1/catalogo
 
-# Actualizar (el código va en la URL y no se modifica)
+# actualizar (el código va en la URL y no cambia)
 curl -X PUT http://localhost:8081/api/v1/productos/CDT-360 -H "Content-Type: application/json" -d '{
   "nombre":"CDT 360 días","tipo":"CDT","tasaInteres":11.8,"montoMinimo":1000000,"moneda":"COP"}'
 
-# Desactivar (publica el evento en Kafka) y reactivar
+# desactivar (publica el evento) y reactivar
 curl -X PATCH http://localhost:8081/api/v1/productos/CDT-360/desactivar
 curl -X PATCH http://localhost:8081/api/v1/productos/CDT-360/activar
 ```
 
-**Solicitudes**
-
 ```bash
-# Crear: queda PENDIENTE
+# solicitud que queda PENDIENTE
 curl -i -X POST http://localhost:8082/api/v1/solicitudes -H "Content-Type: application/json" \
   -H "X-Correlation-Id: demo-123" -d '{
   "documentoCliente":"1020304050","codigoProducto":"CDT-360","montoInicial":2000000,"moneda":"COP"}'
 
-# Crear: queda RECHAZADA con motivo (no cubre el monto mínimo)
+# solicitud que queda RECHAZADA por monto
 curl -X POST http://localhost:8082/api/v1/solicitudes -H "Content-Type: application/json" -d '{
   "documentoCliente":"1020304050","codigoProducto":"CDT-360","montoInicial":1000,"moneda":"COP"}'
 
-# Aprobar (reemplaza <id>)
+# aprobar, consultar y listar por cliente
 curl -X PATCH http://localhost:8082/api/v1/solicitudes/<id>/aprobar
-
-# Consultar una y listar las de un cliente
 curl http://localhost:8082/api/v1/solicitudes/<id>
 curl "http://localhost:8082/api/v1/solicitudes?documentoCliente=1020304050"
 ```
 
-**Demostrar el flujo por eventos:** crea una solicitud pendiente de `CDT-360`, desactiva `CDT-360` y vuelve a consultar la solicitud: estará `RECHAZADA` con motivo `producto desactivado`. El mensaje se ve en Kafka UI (http://localhost:8090).
+Para ver el flujo por eventos: crear una solicitud pendiente de `CDT-360`, desactivar `CDT-360` y consultar la solicitud de nuevo. Debe aparecer `RECHAZADA` con el motivo `producto desactivado`. El mensaje se ve en Kafka UI.
 
-**Demostrar la resiliencia:** `docker compose stop productos-service` y crea una solicitud: responde 503 con un mensaje claro y no se guarda nada. Tras varios fallos el circuito se abre (`/actuator/circuitbreakers`) y la respuesta es inmediata. `docker compose start productos-service` para volver.
+Para ver la resiliencia: `docker compose stop productos-service` y crear una solicitud. Responde 503 y no se guarda nada; después de varios fallos el circuito se abre. Para volver: `docker compose start productos-service`.
 
-**Correlation ID:** envía `X-Correlation-Id` (o se genera uno). Viaja de solicitudes a productos por HTTP y de productos a solicitudes como header de Kafka, y aparece en todas las líneas de log: `docker compose logs | grep demo-123`.
+El `X-Correlation-Id` viaja de solicitudes a productos por HTTP y de productos a solicitudes como header de Kafka, y sale en los logs: `docker compose logs | grep demo-123`.
 
----
+## 7. Puntos adicionales
 
-## 7. Puntos adicionales implementados
+Implementé:
 
-- [x] Arquitectura hexagonal (pragmática) y patrones: Ports & Adapters, Specification (filtros dinámicos), Anti-Corruption Layer (`ProductoInfo`), modelo de dominio rico.
-- [x] Caché en productos con Spring Cache + Caffeine, actualizada al cambiar el producto y solo tras commit.
-- [x] Resiliencia con Resilience4j: timeout, reintentos con backoff exponencial y circuit breaker.
-- [x] Consumidor idempotente (tabla de eventos procesados) + Dead Letter Topic.
-- [x] Identificador de correlación entre microservicios (HTTP y Kafka) en los logs.
-- [x] Documentación OpenAPI/Swagger.
-- [x] Reporte de cobertura con JaCoCo.
-- [x] Pipeline de CI con GitHub Actions (pruebas + cobertura + build de imágenes).
-- [ ] API Gateway, Spring Security + JWT, Testcontainers y frontend Angular: no implementados (ver sección 8).
+- Arquitectura hexagonal, con los patrones Specification para los filtros y Ports & Adapters.
+- Caché con Caffeine que se actualiza cuando cambia el producto.
+- Resiliencia con Resilience4j: timeout, reintentos y circuit breaker.
+- Consumidor idempotente, más una DLT para los mensajes que no se pueden procesar.
+- Correlation ID entre los dos servicios.
+- Swagger/OpenAPI.
+- Cobertura con JaCoCo.
+- Pipeline en GitHub Actions.
 
----
+No implementé API Gateway, Spring Security con JWT, Testcontainers ni el frontend en Angular. Preferí dedicar el tiempo a que la comunicación entre servicios fuera confiable.
 
-## 8. Supuestos y mejoras con más tiempo
+## 8. Supuestos y mejoras
 
-**Supuestos**
+### Supuestos
 
-1. **Duplicado = 409, no "rechazada":** si el cliente ya tiene una solicitud pendiente del mismo producto, la nueva no se crea y se responde 409. Lo interpreto como protección contra doble envío, no como una solicitud que deba quedar registrada.
-2. **Productos caído = 503 sin guardar:** la solicitud no se registra; el cliente recibe un mensaje claro y `Retry-After`. Alternativa evaluada: guardarla en un estado "por validar" y validar después de forma asíncrona (ver mejoras).
-3. **Al aprobar se revalida solo que el producto exista y siga activo**, no el monto ni la moneda: si el banco cambió el monto mínimo después, no parece justo rechazar al cliente que ya cumplía. Si el producto ya no está activo, la solicitud pasa a `RECHAZADA` con motivo `producto desactivado` (respuesta 200 con el nuevo estado).
-4. **Reactivación:** se agregó `PATCH /productos/{codigo}/activar`, porque la regla "un producto inactivo no se puede actualizar hasta que se reactive" requiere poder reactivarlo. Reactivar no revive las solicitudes ya rechazadas.
-5. **Listado interno vs. catálogo de clientes:** `GET /productos` lista todo (con filtro opcional de estado) para las áreas comerciales; `GET /catalogo` solo devuelve activos, que es lo que vería la app.
-6. Los montos usan `BigDecimal` con 2 decimales; la tasa es efectiva anual en porcentaje.
-7. El documento del cliente es numérico de 5 a 15 dígitos (sin tipo de documento, por simplicidad).
+1. **Duplicado = 409.** Si el cliente ya tiene una solicitud pendiente del mismo producto, la nueva no se crea y se responde 409. Lo tomé como protección contra doble envío, no como una solicitud que haya que registrar.
+2. **Productos caído = 503.** Si productos no responde, no se guarda la solicitud y el cliente recibe un mensaje claro para reintentar. Otra opción era guardarla como "por validar" y validarla después; la dejé como mejora.
+3. **Al aprobar solo revalido que el producto exista y siga activo, no el monto.** Si el banco sube el mínimo después de que el cliente aplicó, no me parece justo rechazarlo. Si el producto ya no está activo, la solicitud queda rechazada con motivo "producto desactivado".
+4. **Agregué un endpoint para reactivar productos.** La regla dice que un producto inactivo no se actualiza "hasta que se reactive", así que hacía falta. Reactivar no revive las solicitudes que ya se rechazaron.
+5. **Separé dos listados.** `GET /productos` es interno y lista todo, con filtro opcional de estado. `GET /catalogo` es el de la app de clientes y solo trae productos activos.
+6. **Formato de los datos.** Los montos son `BigDecimal` con 2 decimales y la tasa es efectiva anual en porcentaje.
+7. **El documento del cliente es solo numérico**, de 5 a 15 dígitos, sin tipo de documento.
 
-**Mejoras**
+### Lo que mejoraría con más tiempo
 
-1. **Transactional Outbox:** hoy el evento se publica después del commit; si Kafka falla justo en ese instante, el evento se pierde (queda en el log de errores). Con Outbox se guarda en una tabla en la misma transacción y un proceso (o Debezium) lo publica con garantía.
-2. **Seguridad:** Spring Security + JWT (OAuth2 Resource Server) con roles `ADMIN` (productos) y `ASESOR` (aprobar); el documento del cliente saldría del token, no del cuerpo.
-3. **Pruebas de integración con Testcontainers** (PostgreSQL + Kafka reales), incluyendo el índice único parcial y el flujo completo del evento, y una prueba de Resilience4j con WireMock.
-4. **API Gateway** (Spring Cloud Gateway) como entrada única, con rate limiting.
-5. **Redis** en lugar de Caffeine para caché compartida entre réplicas.
-6. **Observabilidad:** Micrometer Tracing + OpenTelemetry (reemplazaría el correlation ID manual), métricas en Prometheus/Grafana y logs en JSON.
-7. **Contratos entre servicios** (Spring Cloud Contract o Pact) y esquema del evento versionado (Avro + Schema Registry).
-8. Auditoría de quién aprobó cada solicitud y cuándo.
-
----
+1. **Patrón Outbox para el evento.** Hoy, si Kafka falla justo después del commit, el evento se pierde (queda en el log). Con Outbox quedaría guardado en la misma transacción. Mientras tanto, la revalidación al aprobar evita aprobar una solicitud de un producto desactivado.
+2. **Seguridad con Spring Security y JWT**, con un rol ADMIN para productos y otro ASESOR para aprobar. El documento del cliente saldría del token.
+3. **Pruebas de integración con Testcontainers**, con PostgreSQL y Kafka reales.
+4. **API Gateway** con rate limiting.
+5. **Redis para la caché** si hay varias réplicas.
+6. **Trazabilidad con OpenTelemetry** en lugar del correlation ID manual, y logs en JSON.
+7. **Contratos entre servicios** con Pact o Spring Cloud Contract, y el evento versionado con Avro.
 
 ## Diagramas
 
@@ -367,7 +334,7 @@ sequenceDiagram
     end
 ```
 
-### Secuencia complementaria: desactivación por eventos
+### Secuencia: desactivación de un producto
 
 ```mermaid
 sequenceDiagram
